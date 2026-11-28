@@ -9,6 +9,14 @@ const PlatformerFireball = preload("res://scripts/fireball.gd")
 const PlatformerControls = preload("res://scripts/controls.gd")
 const PlatformerLevelManager = preload("res://scripts/level_manager.gd")
 
+const ArcadeNav = preload("res://addons/arcade_ui/arcade_nav.gd")
+const ArcadeMenuShell = preload("res://addons/arcade_ui/arcade_menu_shell.gd")
+const ArcadeNameModal = preload("res://addons/arcade_ui/arcade_name_modal.gd")
+const ArcadePauseOverlay = preload("res://addons/arcade_ui/arcade_pause_overlay.gd")
+const ArcadeMatchOverOverlay = preload("res://addons/arcade_ui/arcade_match_over_overlay.gd")
+const ArcadeLeaderboard = preload("res://addons/arcade_ui/arcade_leaderboard.gd")
+const ArcadeTouchOverlay = preload("res://addons/arcade_ui/arcade_touch_overlay.gd")
+
 @onready var tilemap_loader: TileMapLoader = $TileMapLoader
 @onready var player: PlatformerPlayer = $Player
 @onready var camera: Camera2D = $Camera2D
@@ -47,6 +55,20 @@ var current_level_index: int = 0
 
 var state_manager: PlatformerStateManager
 
+var player_name: String = "PLAYER 1"
+var last_end_was_victory: bool = false
+var ui_canvas: CanvasLayer
+var ui_shell: ArcadeMenuShell
+var ui_lvl_btn: Button
+var ui_name_btn: Button
+var ui_lb_btn: Button
+var ui_lb_label: Label
+var ui_pause: ArcadePauseOverlay
+var ui_match_over: ArcadeMatchOverOverlay
+var ui_name_modal: ArcadeNameModal
+var ui_touch: ArcadeTouchOverlay
+var arcade_lb: ArcadeLeaderboard
+
 func _ready() -> void:
 	state_manager = PlatformerStateManager.new()
 	state_manager.score_changed.connect(_on_score_changed)
@@ -71,7 +93,8 @@ func _ready() -> void:
 	_setup_controls_ui()
 	_update_hud()
 	_update_level_ui_buttons()
-	_show_overlay(overlay_start)
+	_setup_arcade_ui()
+	_enter_lobby()
 
 func _setup_controls_ui() -> void:
 	PlatformerControls.init_default()
@@ -416,33 +439,154 @@ func _on_state_changed(new_state: String) -> void:
 	match new_state:
 		"PLAYING":
 			_hide_all_overlays()
+			if ui_shell: ui_shell.visible = false
+			if ui_match_over: ui_match_over.visible = false
+			if ui_touch: ui_touch.set_gameplay_active(true)
 		"PAUSED":
-			_show_overlay(overlay_pause)
+			_hide_all_overlays()
+			if ui_touch: ui_touch.set_gameplay_active(false)
+			if ui_pause: ui_pause.open()
 		"FALLEN":
-			gameover_score.text = "SCORE: " + str(state_manager.score)
-			_show_overlay(overlay_gameover)
+			_hide_all_overlays()
+			last_end_was_victory = false
+			if ui_touch: ui_touch.set_gameplay_active(false)
+			if arcade_lb:
+				arcade_lb.record_match([player_name], [], false, {player_name: state_manager.score})
+				_refresh_lb()
+			if ui_match_over:
+				ui_match_over.open("💀 GAME OVER 💀", "Score: %d" % state_manager.score, "▶ NEUSTART")
 		"VICTORY":
-			var victory_score: Label = $CanvasLayer/VictoryOverlay/Card/ScoreLabel
+			_hide_all_overlays()
+			last_end_was_victory = true
+			if ui_touch: ui_touch.set_gameplay_active(false)
 			var count := PlatformerLevelManager.get_level_count()
 			if count <= 0:
 				count = LEVELS.size()
-			if current_level_index < count - 1:
-				if victory_title:
-					victory_title.text = "%s GESCHAFFT!" % PlatformerLevelManager.get_level_display_name(current_level_index).to_upper()
-				if victory_score:
-					victory_score.text = "SCORE: " + str(state_manager.score)
-				if victory_btn:
-					victory_btn.text = "NÄCHSTES LEVEL (%d/%d)" % [current_level_index + 2, count]
-			else:
-				if victory_title:
-					victory_title.text = "KAMPAGNE GEMEISTERT!"
-				if victory_score:
-					victory_score.text = "GESAMTERGEBNIS: " + str(state_manager.score)
-				if victory_btn:
-					victory_btn.text = "KAMPAGNE NEUSTARTEN"
-			_show_overlay(overlay_victory)
+			if arcade_lb:
+				arcade_lb.record_match([player_name], [player_name], current_level_index >= count - 1, {player_name: state_manager.score})
+				_refresh_lb()
+			var next_lbl := "▶ NÄCHSTES LEVEL" if current_level_index < count - 1 else "▶ NEUSTART"
+			var lvl_name := PlatformerLevelManager.get_level_display_name(current_level_index).to_upper()
+			if ui_match_over:
+				ui_match_over.open("🏆 %s GESCHAFFT! 🏆" % lvl_name, "Score: %d" % state_manager.score, next_lbl)
 		"READY":
-			_show_overlay(overlay_start)
+			_enter_lobby()
+
+func _setup_arcade_ui() -> void:
+	ui_canvas = CanvasLayer.new()
+	ui_canvas.layer = 30
+	add_child(ui_canvas)
+
+	arcade_lb = ArcadeLeaderboard.new("platformer_3d")
+
+	ui_shell = ArcadeMenuShell.new("RETRO PLATFORMER 3D", "2.5D VGLC Tile-Platformer")
+	ui_shell.set_singleplayer_mode(true, "🌍 LEVEL", "👤 SPIELER", "📊 HIGHSCORES")
+	ui_canvas.add_child(ui_shell)
+	ui_shell.start_requested.connect(start_game)
+
+	ui_lvl_btn = Button.new()
+	ui_lvl_btn.custom_minimum_size = Vector2(420, 48)
+	ui_lvl_btn.pressed.connect(func():
+		var count := maxi(1, PlatformerLevelManager.get_level_count())
+		load_level((current_level_index + 1) % count)
+		_update_arena_ui()
+		_update_summary()
+	)
+	ui_shell.arena_box.add_child(ui_lvl_btn)
+	ui_shell.wire_subpage_focus(ArcadeMenuShell.Page.ARENA, [ui_lvl_btn])
+
+	ui_name_btn = Button.new()
+	ui_name_btn.custom_minimum_size = Vector2(420, 48)
+	ui_name_btn.pressed.connect(func(): ui_name_modal.open(0, player_name))
+	ui_shell.match_box.add_child(ui_name_btn)
+	ui_shell.wire_subpage_focus(ArcadeMenuShell.Page.MATCH, [ui_name_btn])
+
+	var lb_row := HBoxContainer.new()
+	lb_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	lb_row.add_theme_constant_override("separation", 12)
+	ui_shell.extra_box.add_child(lb_row)
+	ui_lb_btn = Button.new()
+	ui_lb_btn.text = "REFRESH"
+	ui_lb_btn.custom_minimum_size = Vector2(180, 40)
+	ui_lb_btn.pressed.connect(_refresh_lb)
+	lb_row.add_child(ui_lb_btn)
+	var lb_reset := Button.new()
+	lb_reset.text = "RESET"
+	lb_reset.custom_minimum_size = Vector2(150, 40)
+	lb_reset.pressed.connect(func():
+		arcade_lb.reset_all()
+		_refresh_lb()
+	)
+	lb_row.add_child(lb_reset)
+	ui_lb_label = Label.new()
+	ui_lb_label.custom_minimum_size = Vector2(540, 160)
+	ui_lb_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ui_shell.extra_box.add_child(ui_lb_label)
+	ArcadeNav.wire_row_focus([ui_lb_btn, lb_reset], true)
+	ui_shell.wire_subpage_focus(ArcadeMenuShell.Page.EXTRA, [ui_lb_btn])
+
+	ui_pause = ArcadePauseOverlay.new()
+	ui_canvas.add_child(ui_pause)
+	ui_pause.resumed.connect(toggle_pause)
+	ui_pause.restarted.connect(restart_game)
+	ui_pause.returned_to_lobby.connect(func():
+		state_manager.reset()
+		_enter_lobby()
+	)
+
+	ui_match_over = ArcadeMatchOverOverlay.new()
+	ui_canvas.add_child(ui_match_over)
+	ui_match_over.rematch_pressed.connect(func():
+		if last_end_was_victory:
+			on_victory_action()
+		else:
+			restart_game()
+	)
+	ui_match_over.lobby_pressed.connect(func():
+		state_manager.reset()
+		_enter_lobby()
+	)
+
+	ui_name_modal = ArcadeNameModal.new()
+	ui_canvas.add_child(ui_name_modal)
+	ui_name_modal.name_confirmed.connect(func(_s: int, new_name: String):
+		player_name = new_name
+		_update_match_ui()
+		_update_summary()
+	)
+
+	ui_touch = ArcadeTouchOverlay.new()
+	ui_canvas.add_child(ui_touch)
+	ui_touch.set_gameplay_active(false)
+
+	_update_arena_ui()
+	_update_match_ui()
+	_refresh_lb()
+	_update_summary()
+
+func _update_arena_ui() -> void:
+	if ui_lvl_btn:
+		ui_lvl_btn.text = "LEVEL: %s" % PlatformerLevelManager.get_level_display_name(current_level_index)
+
+func _update_match_ui() -> void:
+	if ui_name_btn:
+		ui_name_btn.text = "SPIELERNAME: %s (ÄNDERN)" % player_name
+
+func _update_summary() -> void:
+	if ui_shell:
+		ui_shell.set_summary("%s | %s" % [player_name, PlatformerLevelManager.get_level_display_name(current_level_index)])
+
+func _refresh_lb() -> void:
+	if ui_lb_label and arcade_lb:
+		ui_lb_label.text = arcade_lb.format_table("Score", 8)
+
+func _enter_lobby() -> void:
+	_hide_all_overlays()
+	if ui_match_over: ui_match_over.visible = false
+	if ui_touch: ui_touch.set_gameplay_active(false)
+	if ui_shell:
+		ui_shell.visible = true
+		ui_shell.show_page(ArcadeMenuShell.Page.MAIN)
 
 func _update_hud() -> void:
 	if lbl_score:
