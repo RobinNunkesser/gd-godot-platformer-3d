@@ -14,7 +14,7 @@ const ArcadeMenuShell = preload("res://addons/arcade_ui/arcade_menu_shell.gd")
 const ArcadeNameModal = preload("res://addons/arcade_ui/arcade_name_modal.gd")
 const ArcadePauseOverlay = preload("res://addons/arcade_ui/arcade_pause_overlay.gd")
 const ArcadeMatchOverOverlay = preload("res://addons/arcade_ui/arcade_match_over_overlay.gd")
-const ArcadeLeaderboard = preload("res://addons/arcade_ui/arcade_leaderboard.gd")
+const ArcadeRankings = preload("res://addons/arcade_ui/arcade_rankings.gd")
 const ArcadeTouchOverlay = preload("res://addons/arcade_ui/arcade_touch_overlay.gd")
 
 @onready var tilemap_loader: TileMapLoader = $TileMapLoader
@@ -67,7 +67,10 @@ var ui_pause: ArcadePauseOverlay
 var ui_match_over: ArcadeMatchOverOverlay
 var ui_name_modal: ArcadeNameModal
 var ui_touch: ArcadeTouchOverlay
-var arcade_lb: ArcadeLeaderboard
+var arcade_lb: ArcadeRankings
+var rankings_eternal := false
+var recorded_score := 0
+var recorded_coins := 0
 
 func _ready() -> void:
 	state_manager = PlatformerStateManager.new()
@@ -451,7 +454,7 @@ func _on_state_changed(new_state: String) -> void:
 			last_end_was_victory = false
 			if ui_touch: ui_touch.set_gameplay_active(false)
 			if arcade_lb:
-				arcade_lb.record_match([player_name], [], false, {player_name: state_manager.score})
+				_record_level_result(false)
 				_refresh_lb()
 			if ui_match_over:
 				ui_match_over.open("💀 GAME OVER 💀", "Score: %d" % state_manager.score, "▶ NEUSTART")
@@ -463,21 +466,32 @@ func _on_state_changed(new_state: String) -> void:
 			if count <= 0:
 				count = LEVELS.size()
 			if arcade_lb:
-				arcade_lb.record_match([player_name], [player_name], current_level_index >= count - 1, {player_name: state_manager.score})
+				_record_level_result(true)
 				_refresh_lb()
 			var next_lbl := "▶ NÄCHSTES LEVEL" if current_level_index < count - 1 else "▶ NEUSTART"
 			var lvl_name := PlatformerLevelManager.get_level_display_name(current_level_index).to_upper()
 			if ui_match_over:
 				ui_match_over.open("🏆 %s GESCHAFFT! 🏆" % lvl_name, "Score: %d" % state_manager.score, next_lbl)
 		"READY":
+			recorded_score = 0
+			recorded_coins = 0
 			_enter_lobby()
+
+func _record_level_result(won: bool) -> void:
+	arcade_lb.record_result(player_name, {
+		"score": state_manager.score - recorded_score,
+		"coins": state_manager.coins - recorded_coins,
+		"wins": int(won),
+	})
+	recorded_score = state_manager.score
+	recorded_coins = state_manager.coins
 
 func _setup_arcade_ui() -> void:
 	ui_canvas = CanvasLayer.new()
 	ui_canvas.layer = 30
 	add_child(ui_canvas)
 
-	arcade_lb = ArcadeLeaderboard.new("platformer_3d")
+	arcade_lb = ArcadeRankings.new("platformer_3d")
 
 	ui_shell = ArcadeMenuShell.new("RETRO PLATFORMER 3D")
 	ui_shell.set_singleplayer_mode(true, "LEVEL", "SPIELER", "HIGHSCORES")
@@ -507,9 +521,12 @@ func _setup_arcade_ui() -> void:
 	lb_row.add_theme_constant_override("separation", 12)
 	ui_shell.extra_box.add_child(lb_row)
 	ui_lb_btn = Button.new()
-	ui_lb_btn.text = "REFRESH"
+	ui_lb_btn.text = "ANSICHT: HIGHSCORES"
 	ui_lb_btn.custom_minimum_size = Vector2(180, 40)
-	ui_lb_btn.pressed.connect(_refresh_lb)
+	ui_lb_btn.pressed.connect(func():
+		rankings_eternal = not rankings_eternal
+		_refresh_lb()
+	)
 	lb_row.add_child(ui_lb_btn)
 	var lb_reset := Button.new()
 	lb_reset.text = "RESET"
@@ -579,6 +596,7 @@ func _update_summary() -> void:
 
 func _refresh_lb() -> void:
 	if ui_shell and arcade_lb:
+		ui_lb_btn.text = "ANSICHT: EWIG" if rankings_eternal else "ANSICHT: HIGHSCORES"
 		var lb_box := ui_shell.extra_box.find_child("LbBox", true, false) as VBoxContainer
 		if lb_box == null:
 			var lb_scroll := ScrollContainer.new()
@@ -593,7 +611,7 @@ func _refresh_lb() -> void:
 			lb_scroll.add_child(lb_box)
 		if ui_lb_label:
 			ui_lb_label.visible = false
-		arcade_lb.populate_view(lb_box, "Score", 8)
+		arcade_lb.populate_view(lb_box, "score", {"score": "PUNKTE", "coins": "MÜNZEN", "wins": "LEVEL"}, rankings_eternal, -1)
 
 func _enter_lobby() -> void:
 	_hide_all_overlays()

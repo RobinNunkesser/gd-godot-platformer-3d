@@ -1,5 +1,7 @@
 # 🎮 gd-godot-platformer-3d (Retro 2.5D Platformer in Godot 4)
 
+Die Arcade-Ansichten zeigen einzelne Levelergebnisse und eine ewige Rangliste nach Punkten mit Münzen und abgeschlossenen Leveln. Beide beginnen neu; alte Daten bleiben erhalten.
+
 > **Plastischer 2.5D-Retro-Platformer in Godot 4** mit vollständiger VGLC-Gegnersuite, gestufter Power-Up-Progression (Super-Pilz, Feuerblume, Super-Stern) und PBR-Rendering mit Licht & Schatten.
 
 ---

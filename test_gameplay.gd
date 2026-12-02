@@ -405,9 +405,30 @@ func _init() -> void:
 		else:
 			print("  -> External levels directory and README.txt verified: %s" % ext_dir)
 
+	if not test_ranking_level_deltas():
+		success = false
+
 	if success:
 		print("=== ALL GODOT 4 TESTS (2D & 3D) PASSED SUCCESSFULLY! ===")
 		quit(0)
 	else:
 		push_error("=== TESTS FAILED! ===")
 		quit(1)
+
+func test_ranking_level_deltas() -> bool:
+	var game = load("res://scripts/main.gd").new()
+	game.state_manager = PlatformerStateManager.new()
+	game.arcade_lb = load("res://addons/arcade_ui/arcade_rankings.gd").new("test_platformer_%d" % Time.get_ticks_usec())
+	game.state_manager.score = 300
+	game.state_manager.coins = 3
+	game._record_level_result(true)
+	game.state_manager.score = 500
+	game.state_manager.coins = 5
+	game._record_level_result(false)
+	var entries: Array = game.arcade_lb.get_entries("score", true)
+	var ok: bool = entries.size() == 1 and entries[0]["stats"]["score"] == 500 and entries[0]["stats"]["coins"] == 5 and entries[0]["stats"]["wins"] == 1 and entries[0]["stats"]["matches"] == 2
+	game.arcade_lb.reset_all()
+	game.free()
+	if not ok:
+		push_error("Ranking must accumulate only the score and coins gained in each level.")
+	return ok
